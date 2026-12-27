@@ -15,6 +15,7 @@ from .const import (
     CONF_SCHOOLSCHEDULE,
     CONF_UGEPLAN,
     CONF_MU_OPGAVER,
+    CONF_MEETINGS,
     CONF_TEACHER_NAME_DISPLAY,
     TEACHER_NAME_INITIALS,
     TEACHER_NAME_FULL,
@@ -29,6 +30,7 @@ from .const import (
     CONF_MITID_TOKEN,
     CONF_AUTH_METHOD,
     CONF_MITID_USE_TOKEN,
+    CONF_MITID_PRIVATE_ORGANISATION,
     CONF_MITID_IDENTITY,
     CONF_ACCESS_TOKEN,
     CONF_REFRESH_TOKEN,
@@ -47,9 +49,11 @@ USER_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_MITID_USERNAME): cv.string,
         vol.Optional(CONF_MITID_USE_TOKEN, default=False): cv.boolean,
+        vol.Optional(CONF_MITID_PRIVATE_ORGANISATION, default=False): cv.boolean,
         vol.Optional(CONF_SCHOOLSCHEDULE, default=True): cv.boolean,
         vol.Optional(CONF_UGEPLAN, default=True): cv.boolean,
         vol.Optional(CONF_MU_OPGAVER, default=True): cv.boolean,
+        vol.Optional(CONF_MEETINGS, default=False): cv.boolean,
     }
 )
 
@@ -114,7 +118,11 @@ class AulaCustomConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 CONF_SCHOOLSCHEDULE: user_input.get(CONF_SCHOOLSCHEDULE, True),
                 CONF_UGEPLAN: user_input.get(CONF_UGEPLAN, True),
                 CONF_MU_OPGAVER: user_input.get(CONF_MU_OPGAVER, True),
+                CONF_MEETINGS: user_input.get(CONF_MEETINGS, False),
                 CONF_MITID_USE_TOKEN: use_token,
+                CONF_MITID_PRIVATE_ORGANISATION: user_input.get(
+                    CONF_MITID_PRIVATE_ORGANISATION, False
+                ),
             }
 
             if self._feature_flags[CONF_SCHOOLSCHEDULE]:
@@ -206,6 +214,9 @@ class AulaCustomConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 auth_method=self._auth_method,
                 verbose=True,
                 debug=True,
+                private_organisation=self._feature_flags.get(
+                    CONF_MITID_PRIVATE_ORGANISATION, False
+                ),
             )
 
             # Setup session data
@@ -297,10 +308,14 @@ class AulaCustomConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if self._reauth_entry:
             # Update existing entry with new tokens
             _LOGGER.info("Updating existing entry with new tokens")
-            # Updating the entry triggers options_update_listener (__init__.py),
-            # which reloads it - an explicit reload here would race that reload.
             self.hass.config_entries.async_update_entry(
                 self._reauth_entry, data=data
+            )
+            # options_update_listener (__init__.py) ignores token-only updates, so
+            # ask for the reload explicitly - the running client must pick up the
+            # new tokens. Not a race: the listener will not reload for this change.
+            self.hass.config_entries.async_schedule_reload(
+                self._reauth_entry.entry_id
             )
             return self.async_abort(reason="reauth_successful")
         else:
@@ -407,6 +422,10 @@ class AulaCustomConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             CONF_SCHOOLSCHEDULE: self._reauth_entry.data.get(CONF_SCHOOLSCHEDULE, True),
             CONF_UGEPLAN: self._reauth_entry.data.get(CONF_UGEPLAN, True),
             CONF_MU_OPGAVER: self._reauth_entry.data.get(CONF_MU_OPGAVER, True),
+            CONF_MEETINGS: self._reauth_entry.data.get(CONF_MEETINGS, False),
+            CONF_MITID_PRIVATE_ORGANISATION: self._reauth_entry.data.get(
+                CONF_MITID_PRIVATE_ORGANISATION, False
+            ),
             CONF_TEACHER_NAME_DISPLAY: resolve_teacher_name_display(self._reauth_entry.data),
             CONF_SCHOOLSCHEDULE_EMOJI: self._reauth_entry.data.get(
                 CONF_SCHOOLSCHEDULE_EMOJI, False
@@ -465,6 +484,10 @@ class AulaCustomConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             CONF_SCHOOLSCHEDULE: self._reauth_entry.data.get(CONF_SCHOOLSCHEDULE, True),
             CONF_UGEPLAN: self._reauth_entry.data.get(CONF_UGEPLAN, True),
             CONF_MU_OPGAVER: self._reauth_entry.data.get(CONF_MU_OPGAVER, True),
+            CONF_MEETINGS: self._reauth_entry.data.get(CONF_MEETINGS, False),
+            CONF_MITID_PRIVATE_ORGANISATION: self._reauth_entry.data.get(
+                CONF_MITID_PRIVATE_ORGANISATION, False
+            ),
             CONF_TEACHER_NAME_DISPLAY: resolve_teacher_name_display(self._reauth_entry.data),
             CONF_SCHOOLSCHEDULE_EMOJI: self._reauth_entry.data.get(
                 CONF_SCHOOLSCHEDULE_EMOJI, False
@@ -512,6 +535,9 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                 ): cv.boolean,
                 vol.Optional(
                     CONF_MU_OPGAVER, default=current.get(CONF_MU_OPGAVER, True)
+                ): cv.boolean,
+                vol.Optional(
+                    CONF_MEETINGS, default=current.get(CONF_MEETINGS, False)
                 ): cv.boolean,
             }
         )

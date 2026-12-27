@@ -69,3 +69,43 @@ def test_nested_table_cells_collapse_without_error():
 
     html = "<table><tr><td><p>Ydre</p><table><tr><td><p>Indre</p><p>celle</p></td></tr></table></td></tr></table>"
     assert html_to_lines(html) == ["Ydre Indre celle"]
+
+
+def _weekplan_client(week_plan_payload):
+    from custom_components.aula.client import Client
+
+    client = Client.__new__(Client)
+    client.ugep_attr = {}
+    client.ugepnext_attr = {}
+    client.ugep_events = {}
+    client._fetch_easyiq_skoleportal_weekplan = lambda *args: {
+        "success": True,
+        "auth_response": True,
+        "unauthorized": False,
+        "events": [],
+        "week_plan_payload": week_plan_payload,
+        "token": "t",
+        "csrf_token": None,
+    }
+    return client
+
+
+def test_child_weekplan_adds_week_note_event_and_attribute():
+    client = _weekplan_client(load_json_fixture("easyiq_weekplan.json"))
+    assert client._update_easyiq_child_weekplan(
+        "0128", "child", "Julian", "guardian", "2026-W53", "2026-12-28T00:00:00", "this"
+    )
+    [event] = client.ugep_events["Julian"]
+    assert event.start == datetime.date(2026, 12, 28)
+    assert event.end == datetime.date(2027, 1, 2)
+    assert event.summary == 'Vi har projektuge. Deres overordnede emne er "udvikling".'
+    assert "<h3>Generelt om ugen</h3>" in client.ugep_attr["Julian"]
+    assert "Skjult tekst" not in client.ugep_attr["Julian"]
+
+
+def test_child_weekplan_without_week_note():
+    client = _weekplan_client(None)
+    assert client._update_easyiq_child_weekplan(
+        "0128", "child", "Julian", "guardian", "2026-W53", "2026-12-28T00:00:00", "next"
+    )
+    assert client.ugep_events["Julian"] == []

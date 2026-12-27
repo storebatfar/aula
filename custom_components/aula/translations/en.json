@@ -30,12 +30,17 @@
         "data": {
           "mitid_username": "MitID Username",
           "mitid_use_token": "Using MitID token device",
+          "mitid_private_organisation": "MitID for private organisation (Local login)",
           "schoolschedule": "Enable school schedule calendar",
           "ugeplan": "Enable weekly plans (ugeplaner)",
-          "mu_opgaver": "Enable assignments from Min Uddannelse"
+          "mu_opgaver": "Enable assignments from Min Uddannelse",
+          "meetings": "Enable booked meetings calendar (samtaler)"
         },
-        "description": "Configure your Aula integration with MitID",
-        "title": "Aula MitID Login"
+        "description": "Configure your Aula integration with MitID.\n\nOnly tick \"MitID for private organisation\" if a regular login is rejected with a message saying your MitID is linked to a private organisation.",
+        "title": "Aula MitID Login",
+        "data_description": {
+          "mitid_private_organisation": "Only needed if your MitID is linked to a private organisation and a regular login is rejected."
+        }
       },
       "token_credentials": {
         "title": "MitID Token Device",
@@ -78,7 +83,8 @@
         "data": {
           "schoolschedule": "School schedules as calendar entities",
           "ugeplan": "Ugeplaner as sensor attributes",
-          "mu_opgaver": "Assignments from Min Uddannelse as sensor attributes"
+          "mu_opgaver": "Assignments from Min Uddannelse as sensor attributes",
+          "meetings": "Booked meetings (samtaler) as calendar entities"
         },
         "description": "",
         "title": "Options"

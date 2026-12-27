@@ -44,6 +44,20 @@ except ImportError as e:
     MITID_AVAILABLE = False
 
 
+PRIVATE_ORGANISATION_MESSAGE = (
+    "UniLogin refused this MitID identity because it is linked to a private "
+    "organisation (\"privat organisation\"). Enable the option \"MitID for "
+    "privat organisation\" when adding the integration (it logs in through "
+    "\"Lokalt login\" in UniLogin)."
+)
+
+
+def _is_private_organisation_page(html: str) -> bool:
+    """Return True if the UniLogin broker page says the MitID identity belongs
+    to a private organisation and must use "Lokalt login" instead."""
+    return "privat organisation" in (html or "").lower()
+
+
 class AulaLoginClient:
     """
     Main client for Aula platform authentication with MitID integration.
@@ -79,6 +93,7 @@ class AulaLoginClient:
         timeout: int = 30,
         debug: bool = False,
         verbose: bool = False,
+        private_organisation: bool = False,
     ):
         """
         Initialize the Aula login client.
@@ -91,6 +106,9 @@ class AulaLoginClient:
             timeout: Request timeout in seconds
             debug: Enable debug logging
             verbose: Enable verbose output (default: False)
+            private_organisation: Log in through "MitID for privat organisation"
+                (UniLogin IdP "nemlogin3_privat") instead of the regular MitID IdP.
+                Needed when the MitID identity is linked to a private organisation.
 
         Raises:
             ConfigurationError: If MitID BrowserClient is not available
@@ -134,6 +152,7 @@ class AulaLoginClient:
 
         # URLs from MITM analysis
         self.auth_base_url = "https://login.aula.dk"
+        self.idp = "nemlogin3_privat" if private_organisation else "nemlogin3"
         self.broker_url = "https://broker.unilogin.dk"
         self.app_redirect_uri = "https://app-private.aula.dk"
         self.app_api_base = "https://app-private.aula.dk/api/v22"
@@ -343,7 +362,9 @@ class AulaLoginClient:
 
                 # Try various common parameter names for IdP selection
                 idp_selectors = ["selectedIdp", "idp", "authMethod", "provider"]
-                idp_values = ["nemlogin3", "mitid", "MitID", "nemlogin"]
+                idp_values = [self.idp]
+                if self.idp == "nemlogin3":
+                    idp_values += ["mitid", "MitID", "nemlogin"]
 
                 # Look for existing hidden inputs
                 for inp in main_form.find_all("input"):
@@ -654,7 +675,7 @@ class AulaLoginClient:
 
             # Post to broker endpoint
             broker_response = self.session.post(
-                "https://broker.unilogin.dk/auth/realms/broker/broker/nemlogin3/endpoint",
+                f"https://broker.unilogin.dk/auth/realms/broker/broker/{self.idp}/endpoint",
                 data=params,
                 headers=saml_post_headers,
                 allow_redirects=False,
@@ -841,6 +862,10 @@ class AulaLoginClient:
                             )
 
         if "Location" not in post_broker_response.headers:
+            if _is_private_organisation_page(post_broker_response.text) or (
+                _is_private_organisation_page(response.text)
+            ):
+                raise SAMLError(PRIVATE_ORGANISATION_MESSAGE)
             raise SAMLError(
                 f"No redirect from post-broker-login (status={post_broker_response.status_code})"
             )
@@ -1234,7 +1259,12 @@ class AulaLoginClient:
         return {"valid": False, "reason": "Unable to decode token"}
 
     def renew_access_token(self) -> bool:
-        """Renew the access token using the refresh token"""
+        """Renew the access token using the refresh token.
+
+        Returns False when the server rejects the refresh token. Raises
+        NetworkError when the login server can't be reached or fails (5xx),
+        since the refresh token may still be valid then.
+        """
         if not self.tokens or "refresh_token" not in self.tokens:
             self.log("No refresh token available for renewal", "ERROR")
             return False
@@ -1269,11 +1299,23 @@ class AulaLoginClient:
                     self.tokens["refresh_token"] = token_response["refresh_token"]
                 if "expires_in" in token_response:
                     self.tokens["expires_in"] = token_response["expires_in"]
+                    # Keep expires_at in step with authenticate(), so callers that
+                    # persist the token set store a meaningful expiry instead of the
+                    # value from the previous (or the initial) grant.
+                    self.tokens["expires_at"] = (
+                        time.time() + token_response["expires_in"]
+                    )
 
                 self.log(
                     f" Token renewed successfully! Expires in: {token_response.get('expires_in', 'unknown')} seconds"
                 )
                 return True
+            elif response.status_code >= 500:
+                # The login server is having trouble; the refresh token was
+                # not rejected and is still worth retrying later.
+                raise NetworkError(
+                    f"Token renewal failed: login server returned {response.status_code}"
+                )
             else:
                 self.log(
                     f" Token renewal failed: {response.status_code} - {response.text}",
@@ -1281,6 +1323,12 @@ class AulaLoginClient:
                 )
                 return False
 
+        except NetworkError:
+            raise
+        except requests.RequestException as e:
+            # Timeouts and connection errors say nothing about the refresh
+            # token, so report them as such instead of as a failed renewal.
+            raise NetworkError(f"Token renewal failed: {str(e)}") from e
         except Exception as e:
             self.log(f" Token renewal exception: {str(e)}", "ERROR")
             return False
